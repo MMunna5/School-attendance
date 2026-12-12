@@ -1,13 +1,16 @@
+import logging
 import time
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from attendance.models import AbsenceSms, TeacherAbsenceSms
 from attendance.sms_utils import build_absent_message, build_teacher_absent_message, send_sms, sms_segment_count
+
+logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -16,28 +19,72 @@ class Command(BaseCommand):
     poll_seconds = 5
     retry_minutes = 5
     claim_minutes = 10
+    database_retry_seconds = 10
     max_attempts = 5
 
     def handle(self, *args, **options):
         self.stdout.write('SMS queue worker started.')
         while True:
-            student_message = self.claim_next_message()
-            teacher_message = None if student_message else self.claim_next_teacher_message()
-            if student_message is None and teacher_message is None:
-                time.sleep(self.poll_seconds)
-                continue
+            try:
+                # The worker is long-lived. Do not keep an idle PostgreSQL
+                # connection open between polls; hosted DBs may close it.
+                close_old_connections()
+                self.expire_exhausted_messages()
 
-            if student_message is not None:
-                self.deliver(student_message)
-            else:
-                self.deliver_teacher(teacher_message)
-            time.sleep(1)
+                student_message = self.claim_next_message()
+                teacher_message = None if student_message else self.claim_next_teacher_message()
+
+                if student_message is not None:
+                    self.deliver(student_message)
+                    time.sleep(1)
+                elif teacher_message is not None:
+                    self.deliver_teacher(teacher_message)
+                    time.sleep(1)
+                else:
+                    time.sleep(self.poll_seconds)
+
+            except Exception:
+                # A transient SSL/network/database failure must not kill the
+                # daemon worker permanently. Discard stale connections and
+                # retry the queue after a short backoff.
+                logger.exception('SMS queue worker iteration failed; reconnecting and retrying.')
+                try:
+                    connections.close_all()
+                except Exception:
+                    logger.exception('Could not close one or more stale database connections.')
+                time.sleep(self.database_retry_seconds)
+            finally:
+                try:
+                    close_old_connections()
+                except Exception:
+                    logger.exception('Could not clean up database connections after SMS queue iteration.')
+
+    def expire_exhausted_messages(self):
+        """Move messages stranded by a worker crash at the attempt limit to Failed."""
+        now = timezone.now()
+        ready_or_stale = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+        AbsenceSms.objects.filter(
+            status=AbsenceSms.STATUS_PENDING,
+            attempts__gte=self.max_attempts,
+        ).filter(ready_or_stale).update(
+            status=AbsenceSms.STATUS_FAILED,
+            next_attempt_at=None,
+            last_error='Maximum delivery attempts reached; worker stopped before recording a final result.',
+        )
+        TeacherAbsenceSms.objects.filter(
+            status=TeacherAbsenceSms.STATUS_PENDING,
+            attempts__gte=self.max_attempts,
+        ).filter(ready_or_stale).update(
+            status=TeacherAbsenceSms.STATUS_FAILED,
+            next_attempt_at=None,
+            last_error='Maximum delivery attempts reached; worker stopped before recording a final result.',
+        )
 
     def claim_next_message(self):
         now = timezone.now()
-        eligible = Q(status=AbsenceSms.STATUS_PENDING) | Q(
-            status=AbsenceSms.STATUS_FAILED,
-            attempts__lt=self.max_attempts,
+        eligible = (
+            Q(status=AbsenceSms.STATUS_PENDING, attempts__lt=self.max_attempts)
+            | Q(status=AbsenceSms.STATUS_FAILED, attempts__lt=self.max_attempts)
         )
         with transaction.atomic():
             message = (
@@ -53,14 +100,14 @@ class Command(BaseCommand):
 
             message.attempts += 1
             message.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
-            message.save(update_fields=['attempts', 'next_attempt_at', 'last_error'])
+            message.save(update_fields=['attempts', 'next_attempt_at'])
             return message
 
     def claim_next_teacher_message(self):
         now = timezone.now()
-        eligible = Q(status=TeacherAbsenceSms.STATUS_PENDING) | Q(
-            status=TeacherAbsenceSms.STATUS_FAILED,
-            attempts__lt=self.max_attempts,
+        eligible = (
+            Q(status=TeacherAbsenceSms.STATUS_PENDING, attempts__lt=self.max_attempts)
+            | Q(status=TeacherAbsenceSms.STATUS_FAILED, attempts__lt=self.max_attempts)
         )
         with transaction.atomic():
             message = (
@@ -76,7 +123,7 @@ class Command(BaseCommand):
 
             message.attempts += 1
             message.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
-            message.save(update_fields=['attempts', 'next_attempt_at', 'last_error'])
+            message.save(update_fields=['attempts', 'next_attempt_at'])
             return message
 
     def deliver(self, message):
