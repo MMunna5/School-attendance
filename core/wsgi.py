@@ -29,12 +29,12 @@ def start_sms_worker():
     so WSGI owns this worker. Keep it alive if PostgreSQL drops an idle SSL
     connection or a temporary provider/database error escapes the command.
     """
-    from attendance.management.commands.process_sms_queue import Command
-
     while True:
         try:
             close_old_connections()
-            logger.info('SMS queue worker starting from WSGI.')
+            from attendance.management.commands.process_sms_queue import Command
+
+            print('SMS queue worker starting from WSGI.', flush=True)
             Command().handle()
             logger.error('SMS queue worker exited unexpectedly; restarting.')
         except Exception:
