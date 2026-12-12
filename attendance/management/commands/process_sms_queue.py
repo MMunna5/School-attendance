@@ -22,13 +22,20 @@ class Command(BaseCommand):
     database_retry_seconds = 10
     max_attempts = 5
 
+    advisory_lock_key = 731945202612
+
     def handle(self, *args, **options):
+        self._worker_lock_connection = None
         self.stdout.write('SMS queue worker started.')
         while True:
             try:
                 # The worker is long-lived. Do not keep an idle PostgreSQL
                 # connection open between polls; hosted DBs may close it.
                 close_old_connections()
+                if not self.acquire_worker_lock():
+                    time.sleep(self.poll_seconds)
+                    continue
+
                 self.expire_exhausted_messages()
 
                 student_message = self.claim_next_message()
@@ -48,6 +55,7 @@ class Command(BaseCommand):
                 # daemon worker permanently. Discard stale connections and
                 # retry the queue after a short backoff.
                 logger.exception('SMS queue worker iteration failed; reconnecting and retrying.')
+                self._worker_lock_connection = None
                 try:
                     connections.close_all()
                 except Exception:
@@ -58,6 +66,40 @@ class Command(BaseCommand):
                     close_old_connections()
                 except Exception:
                     logger.exception('Could not clean up database connections after SMS queue iteration.')
+
+    def acquire_worker_lock(self):
+        """
+        Ensure only one queue consumer sends SMS at a time across Render
+        web processes and background workers. PostgreSQL releases this
+        session-level lock automatically if the process/connection dies.
+        SQLite development/test runs do not need the distributed lock.
+        """
+        db = connections['default']
+        if db.vendor != 'postgresql':
+            return True
+
+        db.ensure_connection()
+        raw_connection = db.connection
+
+        if self._worker_lock_connection is raw_connection:
+            # Verify the session is still alive; otherwise the outer loop
+            # closes it and the next iteration acquires a fresh lock.
+            with db.cursor() as cursor:
+                cursor.execute('SELECT 1')
+            return True
+
+        self._worker_lock_connection = None
+        with db.cursor() as cursor:
+            cursor.execute(
+                'SELECT pg_try_advisory_lock(%s)',
+                [self.advisory_lock_key],
+            )
+            acquired = bool(cursor.fetchone()[0])
+
+        if acquired:
+            self._worker_lock_connection = raw_connection
+            logger.info('SMS queue worker acquired the PostgreSQL singleton lock.')
+        return acquired
 
     def expire_exhausted_messages(self):
         """Move messages stranded by a worker crash at the attempt limit to Failed."""

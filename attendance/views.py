@@ -377,38 +377,42 @@ def mark_attendance(request):
                     student__class_name=current_class,
                     date=today,
                 ).count()
+                class_student_count = Student.objects.filter(class_name=current_class).count()
 
-            class_student_count = Student.objects.filter(class_name=current_class).count()
+                if attendance_count != expected_total:
+                    # This should never happen -- if it does, we want it in the
+                    # logs immediately instead of silently showing "not marked"
+                    # later in Attendance History.
+                    logger.error(
+                        "Attendance save mismatch for class=%s date=%s: "
+                        "expected %s students, %s attendance rows exist after save.",
+                        current_class, today, expected_total, attendance_count,
+                    )
 
-            if attendance_count != expected_total:
-                # This should never happen -- if it does, we want it in the
-                # logs immediately instead of silently showing "not marked"
-                # later in Attendance History.
-                logger.error(
-                    "Attendance save mismatch for class=%s date=%s: "
-                    "expected %s students, %s attendance rows exist after save.",
-                    current_class, today, expected_total, attendance_count,
-                )
+                # Attendance and its SMS outbox records must commit together.
+                # Otherwise a database error after saving attendance but before
+                # inserting the SMS could permanently lose the notification.
+                if class_student_count and attendance_count == class_student_count:
+                    existing_sms = set(
+                        AbsenceSms.objects.filter(
+                            student__in=newly_absent_students, date=today
+                        ).values_list('student_id', flat=True)
+                    )
+                    new_sms = [
+                        AbsenceSms(student=s, date=today)
+                        for s in newly_absent_students if s.id not in existing_sms
+                    ]
+                    if new_sms:
+                        queued = AbsenceSms.objects.bulk_create(new_sms, ignore_conflicts=True)
+                        sms_queued_count = len(queued)
 
-            if class_student_count and attendance_count == class_student_count:
-                existing_sms = set(
-                    AbsenceSms.objects.filter(
-                        student__in=newly_absent_students, date=today
-                    ).values_list('student_id', flat=True)
-                )
-                new_sms = [
-                    AbsenceSms(student=s, date=today)
-                    for s in newly_absent_students if s.id not in existing_sms
-                ]
-                if new_sms:
-                    queued = AbsenceSms.objects.bulk_create(new_sms, ignore_conflicts=True)
-                    sms_queued_count = len(queued)
+                    attendance_complete = True
+                else:
+                    attendance_complete = False
 
-                saved = True
-                already_marked = True
-            else:
-                saved = True
-                already_marked = True
+            saved = True
+            already_marked = True
+            if not attendance_complete:
                 sms_warning = "Attendance was saved, but SMS was not sent because the class attendance is incomplete."
 
     # Teacher sees locked, Admin always editable
@@ -1577,22 +1581,22 @@ def sms_status(request):
         action = request.POST.get('action')
         kind = request.POST.get('kind')
         message_id = request.POST.get('id')
-        model = AbsenceSms if kind == 'student' else TeacherAbsenceSms
-        if action == 'retry_all':
-            if kind == 'student':
-                AbsenceSms.objects.filter(status=AbsenceSms.STATUS_FAILED).update(
-                    status=AbsenceSms.STATUS_PENDING,
-                    next_attempt_at=None,
-                )
-            elif kind == 'teacher':
-                TeacherAbsenceSms.objects.filter(status=TeacherAbsenceSms.STATUS_FAILED).update(
-                    status=TeacherAbsenceSms.STATUS_PENDING,
-                    next_attempt_at=None,
-                )
-        elif action == 'retry':
+        model = AbsenceSms if kind == 'student' else (
+            TeacherAbsenceSms if kind == 'teacher' else None
+        )
+        if action == 'retry_all' and model is not None:
+            model.objects.filter(status=model.STATUS_FAILED).update(
+                status=model.STATUS_PENDING,
+                attempts=0,
+                next_attempt_at=None,
+                last_error='',
+            )
+        elif action == 'retry' and model is not None:
             model.objects.filter(pk=message_id, status=model.STATUS_FAILED).update(
                 status=model.STATUS_PENDING,
+                attempts=0,
                 next_attempt_at=None,
+                last_error='',
             )
         return redirect('sms_status')
 

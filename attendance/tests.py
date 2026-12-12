@@ -253,7 +253,7 @@ class ModelAndAttendanceTests(TestCase):
             reverse('mark_teacher_attendance'),
             {
                 'section': 'full',
-                f'tatt_{self.teacher.id}': 'absent',
+                f'att_{self.teacher.id}': 'absent',
             },
         )
 
@@ -472,3 +472,89 @@ class StudentUploadTests(TestCase):
         s1 = Student.objects.get(class_name="8", section="A", roll_no="1")
         self.assertEqual(s1.name, "Student One Updated")
 
+
+
+class SmsQueueReliabilityRegressionTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            username="sms_retry_admin",
+            password="password123",
+        )
+        self.client = Client()
+        self.client.force_login(self.admin)
+        self.student = Student.objects.create(
+            roll_no="991",
+            name="Queue Regression Student",
+            class_name="QueueRegression",
+            section="A",
+            parent_mobile="01700000000",
+        )
+        self.teacher = Teacher.objects.create(
+            name="Queue Regression Teacher",
+            mobile="01800000000",
+            employment_type=Teacher.EMPLOYMENT_FULL,
+        )
+
+    def test_manual_student_retry_resets_exhausted_attempts(self):
+        message = AbsenceSms.objects.create(
+            student=self.student,
+            date=timezone.localdate(),
+            status=AbsenceSms.STATUS_FAILED,
+            attempts=5,
+            last_error="Maximum attempts reached",
+        )
+
+        response = self.client.post(
+            reverse("sms_status"),
+            {"action": "retry", "kind": "student", "id": message.pk},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        message.refresh_from_db()
+        self.assertEqual(message.status, AbsenceSms.STATUS_PENDING)
+        self.assertEqual(message.attempts, 0)
+        self.assertIsNone(message.next_attempt_at)
+        self.assertEqual(message.last_error, "")
+
+    def test_manual_teacher_retry_resets_exhausted_attempts(self):
+        message = TeacherAbsenceSms.objects.create(
+            teacher=self.teacher,
+            date=timezone.localdate(),
+            status=TeacherAbsenceSms.STATUS_FAILED,
+            attempts=5,
+            last_error="Maximum attempts reached",
+        )
+
+        response = self.client.post(
+            reverse("sms_status"),
+            {"action": "retry", "kind": "teacher", "id": message.pk},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        message.refresh_from_db()
+        self.assertEqual(message.status, TeacherAbsenceSms.STATUS_PENDING)
+        self.assertEqual(message.attempts, 0)
+        self.assertIsNone(message.next_attempt_at)
+        self.assertEqual(message.last_error, "")
+
+    @patch("attendance.views.AbsenceSms.objects.bulk_create")
+    def test_attendance_and_sms_outbox_roll_back_together(self, mock_bulk_create):
+        mock_bulk_create.side_effect = RuntimeError("Simulated outbox insert failure")
+        with self.assertRaises(RuntimeError):
+            self.client.post(
+                reverse("attendance_page") + "?class=QueueRegression",
+                {f"att_{self.student.pk}": "absent"},
+            )
+
+        self.assertFalse(
+            Attendance.objects.filter(
+                student=self.student,
+                date=timezone.localdate(),
+            ).exists()
+        )
+        self.assertFalse(
+            AbsenceSms.objects.filter(
+                student=self.student,
+                date=timezone.localdate(),
+            ).exists()
+        )

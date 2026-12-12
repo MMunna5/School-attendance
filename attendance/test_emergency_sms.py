@@ -24,7 +24,7 @@ class EmergencySmsTests(TestCase):
     def test_admin_can_open_emergency_sms_page(self):
         response = self.client.get(reverse("emergency_sms"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Emergency SMS")
+        self.assertContains(response, "Bulk SMS / Notice")
         self.assertContains(response, "All students / all classes")
 
     def test_teacher_cannot_access_emergency_sms(self):
@@ -32,7 +32,7 @@ class EmergencySmsTests(TestCase):
         response = self.client.get(reverse("emergency_sms"))
         self.assertEqual(response.status_code, 302)
 
-    @override_settings(SCHOOL_SHORT_NAME="School")
+    @override_settings(SCHOOL_SHORT_NAME="School", SCHOOL_FULL_NAME="School")
     @patch("attendance.emergency_views.send_sms")
     def test_admin_can_send_notice_to_one_class(self, mock_send_sms):
         mock_send_sms.return_value = (True, "SMS sent")
@@ -42,11 +42,11 @@ class EmergencySmsTests(TestCase):
         self.assertRedirects(response, reverse("emergency_sms"))
         mock_send_sms.assert_called_once_with("01700000001", "School closes early today.\nSchool")
 
-    @override_settings(SCHOOL_SHORT_NAME="School")
+    @override_settings(SCHOOL_SHORT_NAME="School", SCHOOL_FULL_NAME="School")
     @patch("attendance.emergency_views.send_sms")
     def test_admin_can_send_notice_to_one_student(self, mock_send_sms):
         mock_send_sms.return_value = (True, "SMS sent")
         self.client.post(reverse("emergency_sms"), {
-            "target_type": "student", "student_id": str(self.student_two.pk), "message": "Please call school.",
+            "target_type": "student", "student_ids": [str(self.student_two.pk)], "message": "Please call school.",
         })
         mock_send_sms.assert_called_once_with("01700000002", "Please call school.\nSchool")
