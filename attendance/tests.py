@@ -542,7 +542,7 @@ class SmsQueueReliabilityRegressionTests(TestCase):
         mock_bulk_create.side_effect = RuntimeError("Simulated outbox insert failure")
         with self.assertRaises(RuntimeError):
             self.client.post(
-                reverse("attendance_page"),
+                reverse("attendance_page") + "?class=QueueRegression",
                 {f"att_{self.student.pk}": "absent"},
             )
 
