@@ -9,6 +9,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      DEBUG: "True"
+      SECRET_KEY: "ci-only-not-a-production-secret"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
