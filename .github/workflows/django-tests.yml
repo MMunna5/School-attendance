@@ -26,5 +26,7 @@ jobs:
           pip install -r requirements.txt
       - name: Django system checks
         run: python manage.py check
+      - name: Collect static files for template tests
+        run: python manage.py collectstatic --noinput
       - name: Run test suite
         run: python manage.py test
