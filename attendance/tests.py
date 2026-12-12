@@ -253,7 +253,7 @@ class ModelAndAttendanceTests(TestCase):
             reverse('mark_teacher_attendance'),
             {
                 'section': 'full',
-                f'tatt_{self.teacher.id}': 'absent',
+                f'att_{self.teacher.id}': 'absent',
             },
         )
 
