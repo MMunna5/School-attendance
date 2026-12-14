@@ -451,9 +451,11 @@ def mark_attendance(request):
                 {
                     'date': history_date,
                     'day': history_date.strftime('%a'),
+                    # Check for a recorded value before interpreting it.
+                    # Missing dates must display as "none", not raise KeyError.
                     'status': (
-                        'present' if history_map[(s.id, history_date)]
-                        else 'absent' if (s.id, history_date) in history_map
+                        'present' if history_map.get((s.id, history_date)) is True
+                        else 'absent' if history_map.get((s.id, history_date)) is False
                         else 'none'
                     ),
                 }
