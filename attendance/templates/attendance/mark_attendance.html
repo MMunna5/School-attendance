@@ -1,6 +1,21 @@
 {% extends "attendance/base.html" %}
 
-{% block title %}Take Attendance - Attendance Register
+{% block title %}Take Attendance - Attendance Register{% endblock %}
+
+{% block eyebrow %}
+{% if is_admin_user %}Admin{% elif current_class %}Class {{ current_class }}{% else %}Select Class{% endif %}
+{% endblock %}
+
+{% block header_title %}Today's Attendance{% endblock %}
+
+{% block header_meta %}
+<div class="text-sm text-green-100 mt-1">{{ today|date:"l, d F Y" }}</div>
+{% endblock %}
+
+
+
+{% block content %}
+
 <style>
 /* Clearer, more readable student attendance rows */
 .student-attendance-row{
@@ -43,8 +58,8 @@
 @media(prefers-reduced-motion:reduce){.student-attendance-row{transition:none}.student-attendance-row:hover{transform:none}}
 
 /* Small P/A history markers in the existing space below each student name */
-.attendance-week-history{display:flex;align-items:center;margin-top:5px;margin-bottom:3px;width:100%;overflow-x:auto}
-.attendance-week-days{display:flex;flex-direction:row;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap}
+.attendance-week-history{display:block;max-width:100%;margin-top:5px;margin-bottom:3px;overflow:visible}
+.attendance-week-days{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:4px;flex-wrap:nowrap;white-space:nowrap;width:max-content;max-width:100%}
 .attendance-day{display:inline-flex;flex:0 0 20px;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid #e7ece8;border-radius:5px}
 .attendance-day-mark{font-size:10px;line-height:1;font-weight:900}
 .attendance-day-present{background:#187347;border-color:#14613c;color:#fff}
@@ -53,21 +68,6 @@
 @media(max-width:639px){.attendance-week-days{gap:3px}.attendance-day{flex-basis:19px;width:19px;height:19px}}
 </style>
 
-{% endblock %}
-
-{% block eyebrow %}
-{% if is_admin_user %}Admin{% elif current_class %}Class {{ current_class }}{% else %}Select Class{% endif %}
-{% endblock %}
-
-{% block header_title %}Today's Attendance{% endblock %}
-
-{% block header_meta %}
-<div class="text-sm text-green-100 mt-1">{{ today|date:"l, d F Y" }}</div>
-{% endblock %}
-
-
-
-{% block content %}
 
 <style>
 /* Take Attendance: clear, consistent class-status cards */
