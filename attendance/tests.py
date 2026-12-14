@@ -188,6 +188,36 @@ class ModelAndAttendanceTests(TestCase):
         self.assertEqual(response.context['student_rows'][0]['present_checked'], 'checked')
         self.assertEqual(response.context['student_rows'][0]['absent_checked'], '')
 
+    def test_attendance_page_shows_present_absent_and_unrecorded_history(self):
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        two_days_ago = today - timedelta(days=2)
+        Attendance.objects.create(
+            student=self.student,
+            date=yesterday,
+            is_present=True,
+        )
+        Attendance.objects.create(
+            student=self.student,
+            date=two_days_ago,
+            is_present=False,
+        )
+
+        client = Client()
+        client.login(username="t_rahim", password="password123")
+        response = client.get(reverse('attendance_page'))
+
+        self.assertEqual(response.status_code, 200)
+        history = {
+            item['date']: item['status']
+            for item in response.context['student_rows'][0]['history']
+        }
+        self.assertEqual(len(history), 7)
+        self.assertEqual(history[yesterday], 'present')
+        self.assertEqual(history[two_days_ago], 'absent')
+        self.assertEqual(history[today - timedelta(days=3)], 'none')
+        self.assertContains(response, 'LAST 7 DAYS')
+
     def test_new_attendance_defaults_every_student_to_present(self):
         client = Client()
         client.login(username="t_rahim", password="password123")
