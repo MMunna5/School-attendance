@@ -212,7 +212,7 @@
           <div class="attendance-week-days">
             {% for day in item.history %}
             <div class="attendance-day attendance-day-{{ day.status }}" title="{{ day.date|date:'l, d M Y' }}: {% if day.status == 'present' %}Present{% elif day.status == 'absent' %}Absent{% else %}Not recorded{% endif %}">
-              <span class="attendance-day-date">{{ day.date|date:'d/m' }}</span>
+              <span class="attendance-day-date">{{ day.date|date:'d' }}</span>
               <span class="attendance-day-mark">{% if day.status == 'present' %}P{% elif day.status == 'absent' %}A{% else %}—{% endif %}</span>
             </div>
             {% endfor %}
