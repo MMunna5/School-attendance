@@ -216,7 +216,11 @@ class ModelAndAttendanceTests(TestCase):
         self.assertEqual(history[yesterday], 'present')
         self.assertEqual(history[two_days_ago], 'absent')
         self.assertEqual(history[today - timedelta(days=3)], 'none')
-        self.assertContains(response, 'LAST 7 DAYS')
+        self.assertContains(response, 'attendance-week-days')
+        self.assertContains(response, 'attendance-day-present')
+        self.assertContains(response, 'attendance-day-absent')
+        self.assertContains(response, 'attendance-day-none')
+        self.assertContains(response, 'flex-wrap:nowrap')
 
     def test_new_attendance_defaults_every_student_to_present(self):
         client = Client()
