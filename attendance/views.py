@@ -426,6 +426,20 @@ def mark_attendance(request):
             for a in Attendance.objects.filter(student__class_name=current_class, date=today)
         }
 
+    # Load the previous seven calendar days in one query for the whole class.
+    # Today is intentionally excluded because its status is shown by the controls.
+    history_dates = [today - datetime.timedelta(days=offset) for offset in range(7, 0, -1)]
+    history_map = {}
+    if current_class and students:
+        history_records = Attendance.objects.filter(
+            student__in=students,
+            date__range=(history_dates[0], history_dates[-1]),
+        ).values_list('student_id', 'date', 'is_present')
+        history_map = {
+            (student_id, attendance_date): is_present
+            for student_id, attendance_date, is_present in history_records
+        }
+
     student_rows = [
         {
             'student': s,
@@ -433,6 +447,18 @@ def mark_attendance(request):
             'is_present': attendance_map.get(s.id, True),
             'present_checked': 'checked' if s.id not in attendance_map or attendance_map[s.id] else '',
             'absent_checked': 'checked' if s.id in attendance_map and not attendance_map[s.id] else '',
+            'history': [
+                {
+                    'date': history_date,
+                    'day': history_date.strftime('%a'),
+                    'status': (
+                        'present' if history_map[(s.id, history_date)]
+                        else 'absent' if (s.id, history_date) in history_map
+                        else 'none'
+                    ),
+                }
+                for history_date in history_dates
+            ],
         }
         for s in students
     ]
