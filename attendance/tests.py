@@ -202,6 +202,20 @@ class ModelAndAttendanceTests(TestCase):
             date=two_days_ago,
             is_present=False,
         )
+        # These records make three additional class-wide active days.
+        another_student = Student.objects.create(
+            roll_no="02",
+            name="Amina Rahman",
+            class_name="Ten",
+            section="A",
+            parent_mobile="01800000001",
+        )
+        for offset in (3, 4, 5):
+            Attendance.objects.create(
+                student=another_student,
+                date=today - timedelta(days=offset),
+                is_present=True,
+            )
 
         client = Client()
         client.login(username="t_rahim", password="password123")
@@ -212,14 +226,17 @@ class ModelAndAttendanceTests(TestCase):
             item['date']: item['status']
             for item in response.context['student_rows'][0]['history']
         }
-        self.assertEqual(len(history), 7)
+        self.assertEqual(len(history), 5)
         self.assertEqual(history[yesterday], 'present')
         self.assertEqual(history[two_days_ago], 'absent')
         self.assertEqual(history[today - timedelta(days=3)], 'none')
+        self.assertEqual(history[today - timedelta(days=5)], 'none')
         self.assertContains(response, 'attendance-week-days')
         self.assertContains(response, 'attendance-day-present')
         self.assertContains(response, 'attendance-day-absent')
         self.assertContains(response, 'attendance-day-none')
+        self.assertContains(response, 'Last five active attendance days')
+        self.assertContains(response, 'attendance-day-date')
         self.assertContains(response, 'flex-wrap:nowrap')
 
     def test_new_attendance_defaults_every_student_to_present(self):
