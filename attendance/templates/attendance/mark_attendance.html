@@ -56,16 +56,15 @@
 @media(prefers-reduced-motion:reduce){.student-attendance-row{transition:none}.student-attendance-row:hover{transform:none}}
 
 /* Compact five-active-day history with the date and status together */
-.attendance-week-history{display:block;max-width:100%;margin-top:5px;margin-bottom:3px;overflow-x:auto;scrollbar-width:none}
-.attendance-week-history::-webkit-scrollbar{display:none}
-.attendance-week-days{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:4px;flex-wrap:nowrap;white-space:nowrap;width:max-content;max-width:100%}
-.attendance-day{display:inline-flex;flex:0 0 37px;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:29px;padding:3px 2px;border:1px solid #e7ece8;border-radius:6px}
+.attendance-week-history{display:block;max-width:100%;margin-top:5px;margin-bottom:3px;overflow:visible}
+.attendance-week-days{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:2px;flex-wrap:nowrap;white-space:nowrap;width:max-content;max-width:100%}
+.attendance-day{display:inline-flex;flex:0 0 28px;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:27px;padding:3px 1px;border:1px solid #e7ece8;border-radius:5px}
 .attendance-day-date{font-size:8px;line-height:1.1;font-weight:700;color:#52615a}
 .attendance-day-mark{font-size:10px;line-height:1;font-weight:900}
 .attendance-day-present{background:#e5f5eb;border-color:#b7dfc5;color:#176b3c}
 .attendance-day-absent{background:#fff0f0;border-color:#efc1c1;color:#b83232}
 .attendance-day-none{background:#f0f2f4;border-color:#dce1e5;color:#7a858d}
-@media(max-width:639px){.attendance-week-days{gap:3px}.attendance-day{flex-basis:35px;min-height:28px}}
+@media(max-width:639px){.attendance-week-days{gap:2px}.attendance-day{flex-basis:27px;min-height:26px}}
 </style>
 
 
@@ -213,7 +212,7 @@
           <div class="attendance-week-days">
             {% for day in item.history %}
             <div class="attendance-day attendance-day-{{ day.status }}" title="{{ day.date|date:'l, d M Y' }}: {% if day.status == 'present' %}Present{% elif day.status == 'absent' %}Absent{% else %}Not recorded{% endif %}">
-              <span class="attendance-day-date">{{ day.date|date:'D d' }}</span>
+              <span class="attendance-day-date">{{ day.date|date:'d/m' }}</span>
               <span class="attendance-day-mark">{% if day.status == 'present' %}P{% elif day.status == 'absent' %}A{% else %}—{% endif %}</span>
             </div>
             {% endfor %}
