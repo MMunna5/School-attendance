@@ -192,6 +192,12 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        # Keep production request tracebacks visible in Render logs.
+        "django.request": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
     },
 }
 
