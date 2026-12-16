@@ -40,12 +40,19 @@ class Command(BaseCommand):
 
                 student_message = self.claim_next_message()
                 teacher_message = None if student_message else self.claim_next_teacher_message()
+                emergency_message = (
+                    None if student_message or teacher_message
+                    else self.claim_next_emergency_message()
+                )
 
                 if student_message is not None:
                     self.deliver(student_message)
                     time.sleep(1)
                 elif teacher_message is not None:
                     self.deliver_teacher(teacher_message)
+                    time.sleep(1)
+                elif emergency_message is not None:
+                    self.deliver_emergency(emergency_message)
                     time.sleep(1)
                 else:
                     time.sleep(self.poll_seconds)
