@@ -6,7 +6,7 @@ from django.utils import timezone
 from datetime import timedelta
 import requests
 
-from .models import AbsenceSms, TeacherAbsenceSms, Teacher, Student, Attendance, TeacherAttendance
+from .models import AbsenceSms, TeacherAbsenceSms, Teacher, Student, Attendance, TeacherAttendance, EmergencySmsCampaign, EmergencySmsRecipient
 from .management.commands.process_sms_queue import Command as SmsQueueCommand
 from .sms_utils import send_sms, append_school_name, build_absent_message, normalize_sms_number
 from .views import send_absent_sms
@@ -609,3 +609,59 @@ class SmsQueueReliabilityRegressionTests(TestCase):
                 date=timezone.localdate(),
             ).exists()
         )
+
+
+class EmergencySmsQueueTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(username="bulk_sms_admin", password="password123")
+        self.client = Client()
+        self.client.force_login(self.admin)
+        self.student = Student.objects.create(
+            roll_no="201", name="Bulk Test Student", class_name="Eight",
+            section="A", parent_mobile="01700000000",
+        )
+
+    def test_bulk_sms_request_only_creates_persistent_queue(self):
+        with patch("attendance.management.commands.process_sms_queue.send_sms") as send:
+            response = self.client.post(reverse("emergency_sms"), {
+                "target_type": "all", "message": "School notice",
+            })
+        self.assertEqual(response.status_code, 302)
+        campaign = EmergencySmsCampaign.objects.get()
+        recipient = EmergencySmsRecipient.objects.get(campaign=campaign)
+        self.assertEqual(recipient.status, EmergencySmsRecipient.STATUS_PENDING)
+        self.assertEqual(recipient.phone_number, "01700000000")
+        send.assert_not_called()
+
+    @patch("attendance.management.commands.process_sms_queue.send_sms")
+    def test_worker_sends_queued_emergency_sms_and_records_delivery(self, mock_send):
+        mock_send.return_value = (True, "Ok: SMS Sent Successfully")
+        campaign = EmergencySmsCampaign.objects.create(
+            message="Notice", target_type="all", total_recipients=1,
+        )
+        recipient = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000", recipient_type="student",
+        )
+        command = SmsQueueCommand()
+        claimed = command.claim_next_emergency_message()
+        self.assertEqual(claimed.pk, recipient.pk)
+        command.deliver_emergency(claimed)
+        recipient.refresh_from_db()
+        self.assertEqual(recipient.status, EmergencySmsRecipient.STATUS_SENT)
+        self.assertIsNotNone(recipient.sent_at)
+
+    @patch("attendance.management.commands.process_sms_queue.send_sms")
+    def test_network_ambiguous_delivery_is_not_auto_retried(self, mock_send):
+        mock_send.return_value = (False, "SMS delivery failed due to a network connection error.")
+        campaign = EmergencySmsCampaign.objects.create(
+            message="Notice", target_type="all", total_recipients=1,
+        )
+        recipient = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000", recipient_type="student",
+        )
+        command = SmsQueueCommand()
+        claimed = command.claim_next_emergency_message()
+        command.deliver_emergency(claimed)
+        recipient.refresh_from_db()
+        self.assertEqual(recipient.status, EmergencySmsRecipient.STATUS_UNKNOWN)
+        self.assertIsNone(recipient.next_attempt_at)

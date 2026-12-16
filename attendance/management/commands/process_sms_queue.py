@@ -7,7 +7,7 @@ from django.db import close_old_connections, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from attendance.models import AbsenceSms, TeacherAbsenceSms
+from attendance.models import AbsenceSms, TeacherAbsenceSms, EmergencySmsRecipient, EmergencySmsLog
 from attendance.sms_utils import build_absent_message, build_teacher_absent_message, send_sms, sms_segment_count
 
 logger = logging.getLogger(__name__)
@@ -40,12 +40,19 @@ class Command(BaseCommand):
 
                 student_message = self.claim_next_message()
                 teacher_message = None if student_message else self.claim_next_teacher_message()
+                emergency_message = (
+                    None if student_message or teacher_message
+                    else self.claim_next_emergency_message()
+                )
 
                 if student_message is not None:
                     self.deliver(student_message)
                     time.sleep(1)
                 elif teacher_message is not None:
                     self.deliver_teacher(teacher_message)
+                    time.sleep(1)
+                elif emergency_message is not None:
+                    self.deliver_emergency(emergency_message)
                     time.sleep(1)
                 else:
                     time.sleep(self.poll_seconds)
@@ -104,6 +111,14 @@ class Command(BaseCommand):
     def expire_exhausted_messages(self):
         """Move messages stranded by a worker crash at the attempt limit to Failed."""
         now = timezone.now()
+        EmergencySmsRecipient.objects.filter(
+            status=EmergencySmsRecipient.STATUS_SENDING,
+            next_attempt_at__lte=now,
+        ).update(
+            status=EmergencySmsRecipient.STATUS_UNKNOWN,
+            next_attempt_at=None,
+            last_error='Worker stopped while delivery was in progress. Check provider delivery report before retrying.',
+        )
         ready_or_stale = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
         AbsenceSms.objects.filter(
             status=AbsenceSms.STATUS_PENDING,
@@ -237,6 +252,63 @@ class Command(BaseCommand):
             )
         else:
             self.mark_teacher_failed(message, response or 'SMS provider rejected the request.')
+
+
+    def claim_next_emergency_message(self):
+        now = timezone.now()
+        with transaction.atomic():
+            message = (
+                EmergencySmsRecipient.objects.select_for_update()
+                .select_related('campaign')
+                .filter(status__in=[EmergencySmsRecipient.STATUS_PENDING, EmergencySmsRecipient.STATUS_FAILED],
+                        attempts__lt=self.max_attempts)
+                .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+                .order_by('created_at')
+                .first()
+            )
+            if message is None:
+                return None
+            message.status = EmergencySmsRecipient.STATUS_SENDING
+            message.attempts += 1
+            message.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
+            message.save(update_fields=['status', 'attempts', 'next_attempt_at'])
+            return message
+
+    def deliver_emergency(self, message):
+        try:
+            success, response = send_sms(message.phone_number, message.campaign.message)
+        except Exception as exc:
+            success, response = False, str(exc)
+
+        if success:
+            EmergencySmsLog.objects.create(sms_segments=message.sms_segments, sent_at=timezone.now())
+            EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                status=EmergencySmsRecipient.STATUS_SENT,
+                sent_at=timezone.now(),
+                next_attempt_at=None,
+                last_error='',
+                provider_response=str(response)[:1000],
+            )
+            return
+
+        detail = str(response or 'SMS provider rejected the request.')
+        if 'network connection error' in detail.lower() or 'connection' in detail.lower() or 'timeout' in detail.lower() or 'ssl' in detail.lower():
+            # The provider may have accepted the message before the connection failed.
+            # Hold for manual reconciliation instead of sending a possible duplicate.
+            EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                status=EmergencySmsRecipient.STATUS_UNKNOWN,
+                next_attempt_at=None,
+                last_error=detail[:1000],
+                provider_response=detail[:1000],
+            )
+        else:
+            EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                status=EmergencySmsRecipient.STATUS_FAILED,
+                next_attempt_at=(timezone.now() + timedelta(minutes=self.retry_minutes)
+                                 if message.attempts < self.max_attempts else None),
+                last_error=detail[:1000],
+                provider_response=detail[:1000],
+            )
 
     def mark_teacher_failed(self, message, error):
         TeacherAbsenceSms.objects.filter(pk=message.pk).update(
