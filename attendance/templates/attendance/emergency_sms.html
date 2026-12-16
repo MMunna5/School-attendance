@@ -7,7 +7,6 @@
 <div class="max-w-3xl mx-auto">
     <div class="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-4 mb-5">
         <h2 class="font-bold">Send a bulk notice to students and teachers</h2>
-        <p class="text-sm mt-1">Choose all students, one class, selected students, all teachers, or students and teachers together. Students receive SMS on their parent mobile; teachers receive SMS on their own mobile.</p>
     </div>
 
     {% if messages %}
@@ -36,18 +35,27 @@
                     <strong>Campaign #{{ row.campaign.id }}</strong>
                     <span class="text-xs text-ink-soft">{{ row.campaign.created_at|date:"d M Y, h:i A" }}</span>
                 </div>
-                <p class="text-xs text-ink-soft mt-1">{{ row.campaign.total_recipients }} recipients · {{ row.campaign.skipped_no_phone }} skipped (no number) · {{ row.campaign.sms_segments_per_recipient }} segment(s) each</p>
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-3 text-xs">
-                    <div class="rounded-lg bg-slate-50 p-2">Pending: <b>{{ row.counts.pending|default:0 }}</b></div>
-                    <div class="rounded-lg bg-blue-50 p-2">Sending: <b>{{ row.counts.sending|default:0 }}</b></div>
-                    <div class="rounded-lg bg-green-50 p-2">Sent: <b>{{ row.counts.sent|default:0 }}</b></div>
-                    <div class="rounded-lg bg-red-50 p-2">Failed: <b>{{ row.counts.failed|default:0 }}</b></div>
-                    <div class="rounded-lg bg-amber-50 p-2">Check: <b>{{ row.counts.unknown|default:0 }}</b></div>
+                <p class="text-xs text-ink-soft mt-1">{{ row.campaign.total_recipients }} recipients</p>
+                <div class="flex flex-wrap gap-2 mt-3 text-xs">
+                    {% if row.counts.pending %}
+                    <span class="rounded-full bg-slate-100 px-3 py-1">Pending <b>{{ row.counts.pending }}</b></span>
+                    {% endif %}
+                    {% if row.counts.sending %}
+                    <span class="rounded-full bg-blue-50 text-blue-800 px-3 py-1">Sending <b>{{ row.counts.sending }}</b></span>
+                    {% endif %}
+                    {% if row.counts.sent %}
+                    <span class="rounded-full bg-green-50 text-green-800 px-3 py-1">Sent <b>{{ row.counts.sent }}</b></span>
+                    {% endif %}
+                    {% if row.counts.failed %}
+                    <span class="rounded-full bg-red-50 text-red-800 px-3 py-1">Failed <b>{{ row.counts.failed }}</b></span>
+                    {% endif %}
+                    {% if row.counts.unknown %}
+                    <span class="rounded-full bg-amber-50 text-amber-800 px-3 py-1">Check <b>{{ row.counts.unknown }}</b></span>
+                    {% endif %}
                 </div>
             </div>
             {% endfor %}
         </div>
-        <p class="text-xs text-ink-soft mt-3">Delivery updates appear when this page is refreshed. “Check” means the provider response was uncertain; those numbers are not resent automatically to avoid duplicates.</p>
     </section>
     {% endif %}
 
