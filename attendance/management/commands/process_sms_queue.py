@@ -8,7 +8,14 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from attendance.models import AbsenceSms, TeacherAbsenceSms, EmergencySmsRecipient, EmergencySmsLog
-from attendance.sms_utils import build_absent_message, build_teacher_absent_message, send_sms, sms_segment_count
+from attendance.sms_utils import (
+    build_absent_message,
+    build_teacher_absent_message,
+    send_sms,
+    send_bulk_sms,
+    sms_segment_count,
+    normalize_sms_number,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +28,7 @@ class Command(BaseCommand):
     claim_minutes = 10
     database_retry_seconds = 10
     max_attempts = 5
+    emergency_batch_size = 20
 
     advisory_lock_key = 731945202612
 
@@ -40,9 +48,9 @@ class Command(BaseCommand):
 
                 student_message = self.claim_next_message()
                 teacher_message = None if student_message else self.claim_next_teacher_message()
-                emergency_message = (
-                    None if student_message or teacher_message
-                    else self.claim_next_emergency_message()
+                emergency_batch = (
+                    [] if student_message or teacher_message
+                    else self.claim_next_emergency_batch()
                 )
 
                 if student_message is not None:
@@ -51,9 +59,11 @@ class Command(BaseCommand):
                 elif teacher_message is not None:
                     self.deliver_teacher(teacher_message)
                     time.sleep(1)
-                elif emergency_message is not None:
-                    self.deliver_emergency(emergency_message)
-                    time.sleep(1)
+                elif emergency_batch:
+                    # GreenWeb supports one-to-many requests for identical
+                    # campaign messages; batch recipients to avoid one HTTP
+                    # round-trip and one artificial delay per recipient.
+                    self.deliver_emergency_batch(emergency_batch)
                 else:
                     time.sleep(self.poll_seconds)
 
@@ -298,6 +308,129 @@ class Command(BaseCommand):
             message.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
             message.save(update_fields=['status', 'attempts', 'next_attempt_at'])
             return message
+
+    def claim_next_emergency_batch(self):
+        """Atomically claim a small batch from one campaign for one-to-many delivery."""
+        now = timezone.now()
+        ready = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+        eligible_statuses = [
+            EmergencySmsRecipient.STATUS_PENDING,
+            EmergencySmsRecipient.STATUS_FAILED,
+        ]
+        with transaction.atomic():
+            already_sent_to_number = EmergencySmsRecipient.objects.filter(
+                campaign_id=OuterRef('campaign_id'),
+                phone_number=OuterRef('phone_number'),
+                status=EmergencySmsRecipient.STATUS_SENT,
+            ).exclude(pk=OuterRef('pk'))
+            (
+                EmergencySmsRecipient.objects
+                .filter(status__in=eligible_statuses)
+                .annotate(already_sent=Exists(already_sent_to_number))
+                .filter(already_sent=True)
+                .update(
+                    status=EmergencySmsRecipient.STATUS_DUPLICATE,
+                    next_attempt_at=None,
+                    last_error='Skipped: another recipient record in this campaign already sent to the same phone number.',
+                )
+            )
+
+            first = (
+                EmergencySmsRecipient.objects
+                .filter(status__in=eligible_statuses, attempts__lt=self.max_attempts)
+                .filter(ready)
+                .order_by('created_at')
+                .first()
+            )
+            if first is None:
+                return []
+
+            recipients = list(
+                EmergencySmsRecipient.objects.select_for_update()
+                .select_related('campaign')
+                .filter(
+                    campaign_id=first.campaign_id,
+                    status__in=eligible_statuses,
+                    attempts__lt=self.max_attempts,
+                )
+                .filter(ready)
+                .order_by('created_at')[:self.emergency_batch_size]
+            )
+            for recipient in recipients:
+                recipient.status = EmergencySmsRecipient.STATUS_SENDING
+                recipient.attempts += 1
+                recipient.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
+                recipient.save(update_fields=['status', 'attempts', 'next_attempt_at'])
+            return recipients
+
+    def deliver_emergency_batch(self, messages):
+        """Send one campaign batch and reconcile each provider result separately."""
+        if not messages:
+            return
+
+        campaign_message = messages[0].campaign.message
+        try:
+            results = send_bulk_sms(
+                [message.phone_number for message in messages],
+                campaign_message,
+            )
+        except Exception as exc:
+            detail = str(exc) or 'GreenWeb bulk request failed.'
+            for message in messages:
+                EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                    status=EmergencySmsRecipient.STATUS_UNKNOWN,
+                    next_attempt_at=None,
+                    last_error=detail[:1000],
+                    provider_response=detail[:1000],
+                )
+            return
+
+        now = timezone.now()
+        for message in messages:
+            normalized = normalize_sms_number(message.phone_number)
+            result = results.get(normalized) if normalized else None
+            if not result:
+                detail = 'Provider response did not include a conclusive result for this recipient.'
+                EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                    status=EmergencySmsRecipient.STATUS_UNKNOWN,
+                    next_attempt_at=None,
+                    last_error=detail,
+                    provider_response=detail,
+                )
+                continue
+
+            status = result.get('status')
+            provider_detail = result.get('statusmsg', '')
+            if status == 'SENT':
+                EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                    status=EmergencySmsRecipient.STATUS_SENT,
+                    sent_at=now,
+                    next_attempt_at=None,
+                    last_error='',
+                    provider_response=provider_detail[:1000],
+                )
+                EmergencySmsLog.objects.create(
+                    sms_segments=message.sms_segments,
+                    sent_at=now,
+                )
+            elif status == 'FAILED':
+                EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                    status=EmergencySmsRecipient.STATUS_FAILED,
+                    next_attempt_at=(
+                        now + timedelta(minutes=self.retry_minutes)
+                        if message.attempts < self.max_attempts
+                        else None
+                    ),
+                    last_error=provider_detail[:1000] or 'GreenWeb rejected this recipient.',
+                    provider_response=provider_detail[:1000],
+                )
+            else:
+                EmergencySmsRecipient.objects.filter(pk=message.pk).update(
+                    status=EmergencySmsRecipient.STATUS_UNKNOWN,
+                    next_attempt_at=None,
+                    last_error='Provider returned an unrecognized delivery status.',
+                    provider_response=provider_detail[:1000],
+                )
 
     def deliver_emergency(self, message):
         try:
