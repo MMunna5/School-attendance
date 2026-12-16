@@ -164,3 +164,60 @@ class EmergencySmsLog(models.Model):
 
     def __str__(self):
         return f"Emergency SMS sent ({self.sms_segments} segment(s))"
+
+
+class EmergencySmsCampaign(models.Model):
+    STATUS_QUEUED = 'queued'
+    STATUS_CHOICES = [(STATUS_QUEUED, 'Queued')]
+
+    message = models.TextField()
+    target_type = models.CharField(max_length=32)
+    target_label = models.CharField(max_length=120, blank=True, default='')
+    total_recipients = models.PositiveIntegerField(default=0)
+    skipped_no_phone = models.PositiveIntegerField(default=0)
+    sms_segments_per_recipient = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Bulk SMS campaign #{self.pk}"
+
+
+class EmergencySmsRecipient(models.Model):
+    STATUS_PENDING = 'pending'
+    STATUS_SENDING = 'sending'
+    STATUS_SENT = 'sent'
+    STATUS_FAILED = 'failed'
+    STATUS_UNKNOWN = 'unknown'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'Pending'),
+        (STATUS_SENDING, 'Sending'),
+        (STATUS_SENT, 'Sent'),
+        (STATUS_FAILED, 'Failed'),
+        (STATUS_UNKNOWN, 'Delivery unknown - check provider'),
+    ]
+
+    campaign = models.ForeignKey(EmergencySmsCampaign, on_delete=models.CASCADE, related_name='recipients')
+    phone_number = models.CharField(max_length=20)
+    recipient_type = models.CharField(max_length=12)
+    recipient_id = models.PositiveBigIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default='')
+    provider_response = models.TextField(blank=True, default='')
+    sms_segments = models.PositiveIntegerField(default=1)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', 'next_attempt_at'], name='emergency_queue_idx'),
+            models.Index(fields=['campaign', 'status'], name='emergency_campaign_status_idx'),
+        ]
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"Campaign #{self.campaign_id} to {self.phone_number}: {self.status}"
