@@ -345,7 +345,7 @@ class Command(BaseCommand):
             if first is None:
                 return []
 
-            recipients = list(
+            candidates = list(
                 EmergencySmsRecipient.objects.select_for_update()
                 .select_related('campaign')
                 .filter(
@@ -354,13 +354,32 @@ class Command(BaseCommand):
                     attempts__lt=self.max_attempts,
                 )
                 .filter(ready)
-                .order_by('created_at')[:self.emergency_batch_size]
+                .order_by('created_at')[:self.emergency_batch_size * 2]
             )
-            for recipient in recipients:
+            recipients = []
+            seen_numbers = set()
+            for recipient in candidates:
+                normalized = normalize_sms_number(recipient.phone_number)
+                if not normalized:
+                    recipient.status = EmergencySmsRecipient.STATUS_FAILED
+                    recipient.next_attempt_at = None
+                    recipient.last_error = 'Invalid phone number; not submitted to provider.'
+                    recipient.save(update_fields=['status', 'next_attempt_at', 'last_error'])
+                    continue
+                if normalized in seen_numbers:
+                    recipient.status = EmergencySmsRecipient.STATUS_DUPLICATE
+                    recipient.next_attempt_at = None
+                    recipient.last_error = 'Skipped: duplicate phone number in the same campaign.'
+                    recipient.save(update_fields=['status', 'next_attempt_at', 'last_error'])
+                    continue
+                seen_numbers.add(normalized)
                 recipient.status = EmergencySmsRecipient.STATUS_SENDING
                 recipient.attempts += 1
                 recipient.next_attempt_at = now + timedelta(minutes=self.claim_minutes)
                 recipient.save(update_fields=['status', 'attempts', 'next_attempt_at'])
+                recipients.append(recipient)
+                if len(recipients) >= self.emergency_batch_size:
+                    break
             return recipients
 
     def deliver_emergency_batch(self, messages):
