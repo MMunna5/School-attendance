@@ -186,3 +186,66 @@ def send_sms(number, message):
         logger.error("SMS delivery network error for %s: %s", normalized_number, exc)
         # Avoid exposing token or sensitive parameters in error messages
         return False, "SMS delivery failed due to a network connection error."
+
+
+
+def send_bulk_sms(numbers, message):
+    """
+    Submit one identical message to multiple recipients through GreenWeb's
+    documented one-to-many endpoint. Return provider results keyed by the
+    normalized international phone number.
+
+    Missing or unrecognized provider results are deliberately left out so
+    the queue can mark those recipients UNKNOWN rather than risk a duplicate.
+    """
+    token = getattr(settings, 'SMS_TOKEN', None)
+    if not token:
+        raise ValueError("SMS token is not configured in environment variables.")
+
+    normalized_numbers = []
+    for number in numbers:
+        normalized = normalize_sms_number(number)
+        if normalized and normalized not in normalized_numbers:
+            normalized_numbers.append(normalized)
+
+    if not normalized_numbers:
+        return {}
+
+    url = "https://api.bdbulksms.net/api.php?json"
+    try:
+        response = requests.post(
+            url,
+            data={
+                "token": token,
+                "to": ",".join(normalized_numbers),
+                "message": message,
+            },
+            timeout=20,
+        )
+        response_text = response.text.strip()
+        payload = response.json()
+    except requests.RequestException:
+        logger.exception("GreenWeb bulk SMS request failed at the network layer.")
+        raise
+    except ValueError:
+        logger.error("GreenWeb bulk SMS returned a non-JSON response: %s", response_text[:500])
+        return {}
+
+    results = payload if isinstance(payload, list) else [payload]
+    by_number = {}
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        number = normalize_sms_number(result.get("to"))
+        status = str(result.get("status", "")).upper()
+        if number and status in {"SENT", "FAILED"}:
+            by_number[number] = {
+                "status": status,
+                "statusmsg": str(result.get("statusmsg", ""))[:1000],
+            }
+
+    logger.info(
+        "GreenWeb bulk SMS response: requested=%s matched=%s http_status=%s",
+        len(normalized_numbers), len(by_number), response.status_code,
+    )
+    return by_number

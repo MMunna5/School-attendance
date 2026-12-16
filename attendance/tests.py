@@ -8,7 +8,7 @@ import requests
 
 from .models import AbsenceSms, TeacherAbsenceSms, Teacher, Student, Attendance, TeacherAttendance, EmergencySmsCampaign, EmergencySmsRecipient
 from .management.commands.process_sms_queue import Command as SmsQueueCommand
-from .sms_utils import send_sms, append_school_name, build_absent_message, normalize_sms_number
+from .sms_utils import send_sms, send_bulk_sms, append_school_name, build_absent_message, normalize_sms_number
 from .views import send_absent_sms
 
 
@@ -292,6 +292,54 @@ class ModelAndAttendanceTests(TestCase):
         self.assertIsNotNone(message.sent_at)
         mock_send_sms.assert_called_once()
 
+    def test_emergency_batch_marks_duplicate_numbers_before_sending(self):
+        campaign = EmergencySmsCampaign.objects.create(
+            message="School is closed today.",
+            target_type="all",
+            total_recipients=2,
+        )
+        EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000", recipient_type="guardian",
+        )
+        duplicate = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="+8801700000000", recipient_type="guardian",
+        )
+
+        claimed = SmsQueueCommand().claim_next_emergency_batch()
+
+        self.assertEqual(len(claimed), 1)
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.status, EmergencySmsRecipient.STATUS_DUPLICATE)
+
+    @patch('attendance.management.commands.process_sms_queue.send_bulk_sms')
+    def test_emergency_batch_updates_each_recipient_from_provider_response(self, mock_bulk):
+        campaign = EmergencySmsCampaign.objects.create(
+            message="School is closed today.",
+            target_type="all",
+            total_recipients=2,
+        )
+        first = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000", recipient_type="guardian",
+        )
+        second = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01800000000", recipient_type="guardian",
+        )
+        mock_bulk.return_value = {
+            "+8801700000000": {"status": "SENT", "statusmsg": "accepted"},
+            "+8801800000000": {"status": "FAILED", "statusmsg": "invalid"},
+        }
+
+        command = SmsQueueCommand()
+        claimed = command.claim_next_emergency_batch()
+        self.assertEqual(len(claimed), 2)
+        command.deliver_emergency_batch(claimed)
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.status, EmergencySmsRecipient.STATUS_SENT)
+        self.assertEqual(second.status, EmergencySmsRecipient.STATUS_FAILED)
+        mock_bulk.assert_called_once()
+
     def test_teacher_attendance_queues_absence_sms(self):
         admin = User.objects.create_superuser(
             username='teacher_attendance_admin',
@@ -433,6 +481,22 @@ class SMSUtilityTests(TestCase):
         with self.settings(SMS_TOKEN="test_dummy_token"):
             success, _ = send_sms("01700000000", "Test message")
             self.assertTrue(success)
+
+    @patch('attendance.sms_utils.requests.post')
+    def test_send_bulk_sms_maps_each_provider_result_by_number(self, mock_post):
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.text = '[{"to":"+8801700000000","status":"SENT","statusmsg":"accepted"},{"to":"+8801800000000","status":"FAILED","statusmsg":"invalid"}]'
+        mock_post.return_value.json.return_value = [
+            {"to": "+8801700000000", "status": "SENT", "statusmsg": "accepted"},
+            {"to": "+8801800000000", "status": "FAILED", "statusmsg": "invalid"},
+        ]
+
+        with self.settings(SMS_TOKEN="test_dummy_token"):
+            results = send_bulk_sms(["01700000000", "01800000000"], "Test campaign")
+
+        self.assertEqual(results["+8801700000000"]["status"], "SENT")
+        self.assertEqual(results["+8801800000000"]["status"], "FAILED")
+        self.assertEqual(mock_post.call_args.kwargs["data"]["to"], "+8801700000000,+8801800000000")
 
     @patch('attendance.sms_utils.requests.get')
     def test_send_sms_network_error_does_not_leak_token(self, mock_get):
