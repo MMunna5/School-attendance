@@ -292,6 +292,25 @@ class ModelAndAttendanceTests(TestCase):
         self.assertIsNotNone(message.sent_at)
         mock_send_sms.assert_called_once()
 
+    def test_emergency_batch_marks_duplicate_numbers_before_sending(self):
+        campaign = EmergencySmsCampaign.objects.create(
+            message="School is closed today.",
+            target_type="all",
+            total_recipients=2,
+        )
+        EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000", recipient_type="guardian",
+        )
+        duplicate = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="+8801700000000", recipient_type="guardian",
+        )
+
+        claimed = SmsQueueCommand().claim_next_emergency_batch()
+
+        self.assertEqual(len(claimed), 1)
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.status, EmergencySmsRecipient.STATUS_DUPLICATE)
+
     @patch('attendance.management.commands.process_sms_queue.send_bulk_sms')
     def test_emergency_batch_updates_each_recipient_from_provider_response(self, mock_bulk):
         campaign = EmergencySmsCampaign.objects.create(
