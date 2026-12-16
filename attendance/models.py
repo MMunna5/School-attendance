@@ -191,12 +191,14 @@ class EmergencySmsRecipient(models.Model):
     STATUS_SENT = 'sent'
     STATUS_FAILED = 'failed'
     STATUS_UNKNOWN = 'unknown'
+    STATUS_DUPLICATE = 'duplicate'
     STATUS_CHOICES = [
         (STATUS_PENDING, 'Pending'),
         (STATUS_SENDING, 'Sending'),
         (STATUS_SENT, 'Sent'),
         (STATUS_FAILED, 'Failed'),
         (STATUS_UNKNOWN, 'Delivery unknown - check provider'),
+        (STATUS_DUPLICATE, 'Skipped duplicate number'),
     ]
 
     campaign = models.ForeignKey(EmergencySmsCampaign, on_delete=models.CASCADE, related_name='recipients')
