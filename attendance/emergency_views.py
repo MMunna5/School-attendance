@@ -1,18 +1,12 @@
-import logging
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import transaction
 from django.shortcuts import redirect, render
-from django.utils import timezone
-
 from .models import (
-    EmergencySmsCampaign, EmergencySmsRecipient, EmergencySmsLog, Student, Teacher,
+    EmergencySmsCampaign, EmergencySmsRecipient, Student, Teacher,
 )
 from .sms_utils import append_school_name, sms_segment_count
-
-logger = logging.getLogger(__name__)
 
 
 def _is_admin(user):
