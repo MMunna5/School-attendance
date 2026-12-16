@@ -104,7 +104,7 @@ class Command(BaseCommand):
     def expire_exhausted_messages(self):
         """Move messages stranded by a worker crash at the attempt limit to Failed."""
         now = timezone.now()
-        ready_or_stale = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+        EmergencySmsRecipient.objects.filter(\n            status=EmergencySmsRecipient.STATUS_SENDING,\n            next_attempt_at__lte=now,\n        ).update(\n            status=EmergencySmsRecipient.STATUS_UNKNOWN,\n            next_attempt_at=None,\n            last_error='Worker stopped while delivery was in progress. Check provider delivery report before retrying.',\n        )\n        ready_or_stale = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
         AbsenceSms.objects.filter(
             status=AbsenceSms.STATUS_PENDING,
             attempts__gte=self.max_attempts,
