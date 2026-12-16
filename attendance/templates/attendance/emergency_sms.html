@@ -26,6 +26,31 @@
     </div>
     {% endif %}
 
+    {% if campaign_rows %}
+    <section class="bg-white border border-gray-200 rounded-2xl p-5 mb-5 shadow-sm">
+        <h2 class="font-bold text-ink mb-3">Recent Bulk SMS Campaigns</h2>
+        <div class="space-y-3">
+            {% for row in campaign_rows %}
+            <div class="border border-gray-200 rounded-xl p-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Campaign #{{ row.campaign.id }}</strong>
+                    <span class="text-xs text-ink-soft">{{ row.campaign.created_at|date:"d M Y, h:i A" }}</span>
+                </div>
+                <p class="text-xs text-ink-soft mt-1">{{ row.campaign.total_recipients }} recipients · {{ row.campaign.skipped_no_phone }} skipped (no number) · {{ row.campaign.sms_segments_per_recipient }} segment(s) each</p>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-3 text-xs">
+                    <div class="rounded-lg bg-slate-50 p-2">Pending: <b>{{ row.counts.pending|default:0 }}</b></div>
+                    <div class="rounded-lg bg-blue-50 p-2">Sending: <b>{{ row.counts.sending|default:0 }}</b></div>
+                    <div class="rounded-lg bg-green-50 p-2">Sent: <b>{{ row.counts.sent|default:0 }}</b></div>
+                    <div class="rounded-lg bg-red-50 p-2">Failed: <b>{{ row.counts.failed|default:0 }}</b></div>
+                    <div class="rounded-lg bg-amber-50 p-2">Check: <b>{{ row.counts.unknown|default:0 }}</b></div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        <p class="text-xs text-ink-soft mt-3">Delivery updates appear when this page is refreshed. “Check” means the provider response was uncertain; those numbers are not resent automatically to avoid duplicates.</p>
+    </section>
+    {% endif %}
+
     <form method="post" id="emergency-sms-form" class="bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
         {% csrf_token %}
         <div>
