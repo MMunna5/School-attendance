@@ -665,3 +665,26 @@ class EmergencySmsQueueTests(TestCase):
         recipient.refresh_from_db()
         self.assertEqual(recipient.status, EmergencySmsRecipient.STATUS_UNKNOWN)
         self.assertIsNone(recipient.next_attempt_at)
+
+
+class EmergencySmsDuplicateProtectionTests(TestCase):
+    def test_campaign_queue_skips_duplicate_phone_after_first_success(self):
+        campaign = EmergencySmsCampaign.objects.create(
+            message="Notice", target_type="all", total_recipients=2,
+        )
+        sent = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000",
+            recipient_type="student", status=EmergencySmsRecipient.STATUS_SENT,
+        )
+        duplicate = EmergencySmsRecipient.objects.create(
+            campaign=campaign, phone_number="01700000000",
+            recipient_type="student", status=EmergencySmsRecipient.STATUS_PENDING,
+        )
+
+        command = SmsQueueCommand()
+        claimed = command.claim_next_emergency_message()
+
+        self.assertIsNone(claimed)
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.status, EmergencySmsRecipient.STATUS_DUPLICATE)
+        self.assertIsNone(duplicate.next_attempt_at)

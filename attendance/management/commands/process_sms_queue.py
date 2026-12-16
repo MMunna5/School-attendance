@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections, connections, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from attendance.models import AbsenceSms, TeacherAbsenceSms, EmergencySmsRecipient, EmergencySmsLog
@@ -257,6 +257,31 @@ class Command(BaseCommand):
     def claim_next_emergency_message(self):
         now = timezone.now()
         with transaction.atomic():
+            # If any recipient row for this campaign/phone has already been
+            # accepted by the provider, never send another copy to that phone.
+            # This also protects campaigns created before number de-duplication
+            # was added, including when an earlier attempt failed and a later
+            # sibling row succeeded.
+            already_sent_to_number = EmergencySmsRecipient.objects.filter(
+                campaign_id=OuterRef('campaign_id'),
+                phone_number=OuterRef('phone_number'),
+                status=EmergencySmsRecipient.STATUS_SENT,
+            ).exclude(pk=OuterRef('pk'))
+            (
+                EmergencySmsRecipient.objects
+                .filter(status__in=[
+                    EmergencySmsRecipient.STATUS_PENDING,
+                    EmergencySmsRecipient.STATUS_FAILED,
+                ])
+                .annotate(already_sent=Exists(already_sent_to_number))
+                .filter(already_sent=True)
+                .update(
+                    status=EmergencySmsRecipient.STATUS_DUPLICATE,
+                    next_attempt_at=None,
+                    last_error='Skipped: another recipient record in this campaign already sent to the same phone number.',
+                )
+            )
+
             message = (
                 EmergencySmsRecipient.objects.select_for_update()
                 .select_related('campaign')

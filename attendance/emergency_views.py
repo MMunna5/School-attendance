@@ -6,7 +6,7 @@ from django.shortcuts import redirect, render
 from .models import (
     EmergencySmsCampaign, EmergencySmsRecipient, Student, Teacher,
 )
-from .sms_utils import append_school_name, sms_segment_count
+from .sms_utils import append_school_name, normalize_sms_number, sms_segment_count
 
 
 def _is_admin(user):
@@ -64,8 +64,23 @@ def emergency_sms(request):
                 [(s.parent_mobile, "student", s.pk) for s in student_qs.iterator()]
                 + [(t.mobile, "teacher", t.pk) for t in teacher_qs.iterator()]
             )
-            recipients = [(phone.strip(), kind, rid) for phone, kind, rid in raw_recipients if phone and phone.strip()]
-            missing_phone = len(raw_recipients) - len(recipients)
+            recipients_before_deduplication = [
+                (phone.strip(), kind, rid)
+                for phone, kind, rid in raw_recipients
+                if phone and phone.strip()
+            ]
+            missing_phone = len(raw_recipients) - len(recipients_before_deduplication)
+
+            # A guardian number may be shared by siblings. Send one copy of
+            # the same campaign to each unique destination, not one per student.
+            unique_recipients = {}
+            for phone, kind, rid in recipients_before_deduplication:
+                canonical_number = normalize_sms_number(phone)
+                dedupe_key = canonical_number or phone
+                unique_recipients.setdefault(dedupe_key, (phone, kind, rid))
+            recipients = list(unique_recipients.values())
+            duplicate_numbers = len(recipients_before_deduplication) - len(recipients)
+
             if not recipients:
                 messages.error(request, "No recipients with a mobile number were found.")
             else:
@@ -93,7 +108,8 @@ def emergency_sms(request):
                 messages.success(
                     request,
                     f"Campaign #{campaign.pk} queued: {len(recipients)} SMS recipient(s). "
-                    f"{missing_phone} skipped (no mobile). Delivery will continue in the background."
+                    f"{missing_phone} skipped (no mobile), {duplicate_numbers} duplicate number(s) skipped. "
+                    "Delivery will continue in the background."
                 )
                 return redirect("emergency_sms")
 
