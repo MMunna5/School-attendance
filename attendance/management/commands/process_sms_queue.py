@@ -267,17 +267,6 @@ class Command(BaseCommand):
                 .first()
             )
             if message is None:
-                # A worker crash while a request was in flight is ambiguous:
-                # do not resend automatically and risk duplicate guardian SMS.
-                stale = EmergencySmsRecipient.objects.filter(
-                    status=EmergencySmsRecipient.STATUS_SENDING,
-                    next_attempt_at__lte=now,
-                )
-                stale.update(
-                    status=EmergencySmsRecipient.STATUS_UNKNOWN,
-                    next_attempt_at=None,
-                    last_error='Worker stopped while delivery was in progress. Check provider delivery report before retrying.',
-                )
                 return None
             message.status = EmergencySmsRecipient.STATUS_SENDING
             message.attempts += 1
