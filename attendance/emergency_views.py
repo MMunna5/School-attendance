@@ -43,7 +43,9 @@ def emergency_sms(request):
         else:
             student_qs = Student.objects.all()
             teacher_qs = Teacher.objects.all()
-            if target_type == "class":
+            if target_type == "all":
+                teacher_qs = Teacher.objects.none()
+            elif target_type == "class":
                 if selected_class not in classes:
                     messages.error(request, "Please choose a valid class.")
                     return _render_form(request, classes, students, selected_class, target_type, selected_student_ids, message_text)
