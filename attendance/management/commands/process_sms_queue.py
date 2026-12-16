@@ -7,7 +7,7 @@ from django.db import close_old_connections, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from attendance.models import AbsenceSms, TeacherAbsenceSms, EmergencySmsRecipient
+from attendance.models import AbsenceSms, TeacherAbsenceSms, EmergencySmsRecipient, EmergencySmsLog
 from attendance.sms_utils import build_absent_message, build_teacher_absent_message, send_sms, sms_segment_count
 
 logger = logging.getLogger(__name__)
@@ -277,6 +277,7 @@ class Command(BaseCommand):
             success, response = False, str(exc)
 
         if success:
+            EmergencySmsLog.objects.create(sms_segments=message.sms_segments, sent_at=timezone.now())
             EmergencySmsRecipient.objects.filter(pk=message.pk).update(
                 status=EmergencySmsRecipient.STATUS_SENT,
                 sent_at=timezone.now(),
